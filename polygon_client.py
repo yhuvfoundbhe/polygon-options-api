@@ -267,13 +267,18 @@ class PolygonClient:
             start_dt = datetime.strptime(start_date, '%Y-%m-%d') if start_date else datetime.now() - timedelta(days=365)
             end_dt = datetime.strptime(end_date, '%Y-%m-%d') if end_date else datetime.now()
 
-            # Get all options contracts for the symbol
+            # Get all options contracts for the symbol (optimized)
             contracts = []
+            contract_count = 0
             for contract in self.polygon_client.list_options_contracts(
                 underlying_ticker=underlying_asset, 
                 limit=limit
             ):
                 contracts.append(contract)
+                contract_count += 1
+                # Break early if we have enough contracts to filter
+                if contract_count >= limit:
+                    break
 
             logger.info(f"Found {len(contracts)} total contracts for {underlying_asset}")
 

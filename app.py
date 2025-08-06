@@ -27,13 +27,13 @@ def index():
     form_data = {
         'tickers':
         'AAPL\nMSFT\nTSLA\nNVDA\nGOOGL',  # Now using stock symbols that will auto-expand
-        'start_date': '2024-01-01',  # Default start date for expired contracts
+        'start_date': '2023-01-01',  # Default start date for expired contracts (2 years back)
         'end_date': '2024-12-31',  # Default end date for expired contracts
         'multiplier': '2.5',  # Moderate leverage for risk management
         'close_power':
         '1.0',  # Relaxed - look for options that closed reasonably vs high
         'lod_min':
-        '1.01',  # At least 1% above low (very relaxed momentum filter)
+        '1.00',  # Changed from 1.01 to 1.00 to include more realistic data
         'lod_max': '2.00',  # Maximum 100% above low (more generous range)
         'ood_min': '0.80',  # Can close 20% below open (more flexible)
         'ood_max': '1.50',  # Maximum 50% above open (more generous range)
@@ -365,10 +365,12 @@ def scan_options():
                 )
 
                 try:
-                    # Get recent options contracts for this stock (faster approach)
-                    contracts = polygon_client.get_recent_options_contracts(
+                    # Get expired options contracts for this stock (much faster and more relevant)
+                    contracts = polygon_client.get_expired_options_contracts(
                         underlying_asset=ticker,
-                        limit=1000  # Limit to 50 for faster processing
+                        start_date=start_date,
+                        end_date=end_date,
+                        limit=100  # Limit to 100 for faster processing
                     )
 
                     logger.info(
@@ -390,12 +392,13 @@ def scan_options():
 
                     if contract_tickers:
                         logger.info(
-                            f"Found {len(contract_tickers)} recent contracts for {ticker}"
+                            f"Found {len(contract_tickers)} expired contracts for {ticker}"
                         )
-                        expanded_tickers.extend(contract_tickers)
+                        # Limit to first 50 contracts per symbol for faster processing
+                        expanded_tickers.extend(contract_tickers[:50])
                     else:
                         logger.warning(
-                            f"No recent contracts found for {ticker}")
+                            f"No expired contracts found for {ticker}")
 
                 except Exception as e:
                     logger.error(
@@ -403,10 +406,12 @@ def scan_options():
                     # Fallback to regular contracts method if recent method fails
                     try:
                         logger.info(
-                            f"Falling back to regular contracts method for {ticker}"
+                            f"Falling back to expired contracts method for {ticker}"
                         )
-                        contracts = polygon_client.get_options_contracts(
+                        contracts = polygon_client.get_expired_options_contracts(
                             underlying_asset=ticker,
+                            start_date=start_date,
+                            end_date=end_date,
                             limit=50  # Even smaller limit for fallback
                         )
 
@@ -431,8 +436,9 @@ def scan_options():
                 # It's already an options ticker, use as-is
                 expanded_tickers.append(ticker)
 
-        tickers = expanded_tickers
-        logger.info(f"Total tickers to process: {len(tickers)}")
+        # Limit total tickers for faster processing (first 200 contracts max)
+        tickers = expanded_tickers[:200]
+        logger.info(f"Total tickers to process: {len(tickers)} (limited for performance)")
         multiplier = data.get('multiplier', 1.0)
         close_power = data.get('close_power', 1.0)
         lod_min = data.get('lod_min', 1.0)
@@ -446,9 +452,9 @@ def scan_options():
 
         for i, ticker in enumerate(tickers):
             try:
-                # Add delay between tickers to prevent rate limiting
+                # Add smaller delay between tickers to prevent rate limiting
                 if i > 0:
-                    time.sleep(0.5)  # 500ms delay between requests
+                    time.sleep(0.2)  # Reduced to 200ms delay between requests
 
                 logger.info(f"Fetching data for ticker: {ticker}")
                 raw_data = polygon_client.get_options_ohlcv(
@@ -456,6 +462,11 @@ def scan_options():
                     from_date=start_date,
                     to_date=end_date,
                     timeframe='day')
+
+                # Early exit if no data to avoid processing
+                if not raw_data.get('results'):
+                    logger.warning(f"No data found for ticker {ticker}, skipping...")
+                    continue
 
                 logger.info(f"Raw OHLCV data for {ticker}: {raw_data}")
                 logger.info(
