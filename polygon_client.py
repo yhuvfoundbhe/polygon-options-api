@@ -198,6 +198,78 @@ class PolygonClient:
                 'resultsCount': len(results)
             }
 
+
+    def get_all_expired_contracts_paginated(self, underlying_asset: str = 'AAPL', 
+                                          start_date: str = None, 
+                                          end_date: str = None,
+                                          max_pages: int = 5) -> List:
+        """
+        Get expired contracts with pagination to fetch more results
+        """
+        all_contracts = []
+        next_url = None
+        page = 0
+        
+        try:
+            while page < max_pages:
+                logger.info(f"Fetching page {page + 1} of expired contracts for {underlying_asset}")
+                
+                endpoint = "/v3/reference/options/contracts"
+                params = {
+                    'underlying_ticker': underlying_asset,
+                    'expired': 'true',
+                    'limit': 1000,
+                    'apiKey': self.api_key
+                }
+                
+                if start_date:
+                    params['expiration_date.gte'] = start_date
+                if end_date:
+                    params['expiration_date.lte'] = end_date
+                
+                # Add cursor for pagination if we have one
+                if next_url:
+                    # Extract cursor from next_url
+                    import urllib.parse as urlparse
+                    parsed = urlparse.urlparse(next_url)
+                    cursor = urlparse.parse_qs(parsed.query).get('cursor', [None])[0]
+                    if cursor:
+                        params['cursor'] = cursor
+                
+                response = self.session.get(f"{self.base_url}{endpoint}", params=params)
+                response.raise_for_status()
+                
+                data = response.json()
+                contracts = data.get('results', [])
+                
+                if not contracts:
+                    break
+                
+                # Convert to consistent format
+                for contract in contracts:
+                    class ContractObj:
+                        def __init__(self, ticker):
+                            self.ticker = ticker
+                            self.expiration_date = contract.get('expiration_date')
+                    
+                    all_contracts.append(ContractObj(contract.get('ticker')))
+                
+                # Check for next page
+                next_url = data.get('next_url')
+                if not next_url:
+                    break
+                
+                page += 1
+                time.sleep(0.1)  # Small delay between requests
+            
+            logger.info(f"Total expired contracts fetched: {len(all_contracts)} across {page + 1} pages")
+            return all_contracts
+            
+        except Exception as e:
+            logger.error(f"Error in paginated fetch: {e}")
+            return all_contracts  # Return what we have so far
+
+
         except Exception as e:
             logger.error(f"Error fetching OHLCV data for {ticker}: {e}")
             return {'results': [], 'ticker': ticker, 'queryCount': 0, 'resultsCount': 0}
@@ -256,69 +328,50 @@ class PolygonClient:
     def get_expired_options_contracts(self, underlying_asset: str = 'AAPL', 
                                     start_date: str = None, 
                                     end_date: str = None,
-                                    limit: int = 5000) -> List:
+                                    limit: int = 1000) -> List:
         """
-        Get expired options contracts within date range with proper filtering
+        Get expired options contracts within date range using direct API call
         """
         try:
-            from datetime import datetime, timedelta
-            
             logger.info(f"Fetching expired contracts for {underlying_asset} from {start_date} to {end_date}")
             
-            # Parse date range
-            start_dt = datetime.strptime(start_date, '%Y-%m-%d') if start_date else datetime.now() - timedelta(days=730)
-            end_dt = datetime.strptime(end_date, '%Y-%m-%d') if end_date else datetime.now()
+            # Use direct API call like in the provided script
+            endpoint = "/v3/reference/options/contracts"
+            params = {
+                'underlying_ticker': underlying_asset,
+                'expired': 'true',  # This is the key parameter for expired contracts
+                'limit': min(limit, 1000),  # Polygon max limit is 1000
+                'apiKey': self.api_key
+            }
             
-            # Get ALL options contracts for the symbol (remove artificial limits)
-            all_contracts = []
-            try:
-                # Use pagination to get more contracts
-                for contract in self.polygon_client.list_options_contracts(
-                    underlying_ticker=underlying_asset, 
-                    limit=limit  # Increased to 5000
-                ):
-                    all_contracts.append(contract)
-                    
-            except Exception as e:
-                logger.warning(f"Error fetching contracts: {e}")
-                return []
-
-            logger.info(f"Found {len(all_contracts)} total contracts for {underlying_asset}")
-
-            # Filter for expired contracts within date range
-            expired_contracts = []
+            # Add date filters if provided
+            if start_date:
+                params['expiration_date.gte'] = start_date
+            if end_date:
+                params['expiration_date.lte'] = end_date
             
-            for contract in all_contracts:
-                try:
-                    # Get expiration date from contract
-                    exp_date = None
-                    if hasattr(contract, 'expiration_date'):
-                        exp_date = datetime.strptime(contract.expiration_date, '%Y-%m-%d')
-                    elif hasattr(contract, 'ticker'):
-                        # Extract expiration from ticker format O:SYMBOL250808C00XXX000
-                        ticker = contract.ticker
-                        if ticker.startswith('O:') and len(ticker) > 10:
-                            # Extract YYMMDD from ticker
-                            date_part = ticker.split('C')[0].split('P')[0][-6:]  # Last 6 chars before C/P
-                            try:
-                                exp_date = datetime.strptime(date_part, '%y%m%d')
-                            except:
-                                continue
-                    
-                    # Check if contract expired within our date range
-                    if exp_date and start_dt <= exp_date <= end_dt:
-                        # Additional check: make sure it's actually expired (before today)
-                        if exp_date < datetime.now():
-                            expired_contracts.append(contract)
-                            
-                except Exception as e:
-                    logger.debug(f"Error processing contract: {e}")
-                    continue
-
-            logger.info(f"Found {len(expired_contracts)} expired contracts for {underlying_asset} in date range")
+            logger.info(f"API request params: {params}")
             
-            # Return all expired contracts (no artificial limit)
-            return expired_contracts
+            response = self.session.get(f"{self.base_url}{endpoint}", params=params)
+            response.raise_for_status()
+            
+            data = response.json()
+            contracts = data.get('results', [])
+            
+            logger.info(f"Found {len(contracts)} expired contracts for {underlying_asset}")
+            
+            # Convert to consistent format
+            formatted_contracts = []
+            for contract in contracts:
+                # Create a simple object with ticker attribute
+                class ContractObj:
+                    def __init__(self, ticker):
+                        self.ticker = ticker
+                        self.expiration_date = contract.get('expiration_date')
+                
+                formatted_contracts.append(ContractObj(contract.get('ticker')))
+            
+            return formatted_contracts
 
         except Exception as e:
             logger.error(f"Error fetching expired contracts for {underlying_asset}: {e}")

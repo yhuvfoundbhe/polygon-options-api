@@ -365,12 +365,12 @@ def scan_options():
                 )
 
                 try:
-                    # Get EXPIRED contracts within the date range
-                    expired_contracts = polygon_client.get_expired_options_contracts(
+                    # Get EXPIRED contracts within the date range using pagination
+                    expired_contracts = polygon_client.get_all_expired_contracts_paginated(
                         underlying_asset=ticker,
                         start_date=start_date,
                         end_date=end_date,
-                        limit=5000  # Increased limit significantly
+                        max_pages=3  # Get up to 3000 contracts (3 pages × 1000)
                     )
 
                     logger.info(
