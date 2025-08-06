@@ -527,33 +527,61 @@ def scan_options():
         
         logger.info("=" * 80)
 
+        # Clean up results to ensure JSON serialization
+        clean_results = []
+        for result in results:
+            try:
+                clean_result = {
+                    'ticker': str(result.get('ticker', '')),
+                    'date': str(result.get('date', '')),
+                    'open': float(result.get('open', 0)),
+                    'low': float(result.get('low', 0)),
+                    'close': float(result.get('close', 0)),
+                    'high': float(result.get('high', 0)),
+                    'volume': float(result.get('volume', 0)),
+                    'close_power': float(result.get('close_power', 0)),
+                    'close_low_ratio': float(result.get('close_low_ratio', 0)),
+                    'ood_ratio': float(result.get('ood_ratio', 0)),
+                    'passes_filters': bool(result.get('passes_filters', True))
+                }
+                clean_results.append(clean_result)
+            except (ValueError, TypeError) as e:
+                logger.error(f"Error cleaning result: {e}, result: {result}")
+                continue
+        
         response_data = {
             'status': 'success',
-            'results': results,
-            'count': len(results),
+            'results': clean_results,
+            'count': len(clean_results),
             'debug_info': {
-                'total_tickers_found': total_tickers,
-                'tickers_with_data': processed_count,
-                'matches_found': len(results),
+                'total_tickers_found': int(total_tickers),
+                'tickers_with_data': int(processed_count),
+                'matches_found': len(clean_results),
                 'date_range': f"{start_date} to {end_date}",
                 'filters_applied': {
-                    'close_power_min': close_power,
-                    'close_low_ratio_range': f"{lod_min} - {lod_max}",
-                    'open_close_ratio_range': f"{ood_min} - {ood_max}",
-                    'close_price_range': f"${cod_min} - ${cod_max}"
+                    'close_power_min': float(close_power),
+                    'close_low_ratio_range': f"{float(lod_min)} - {float(lod_max)}",
+                    'open_close_ratio_range': f"{float(ood_min)} - {float(ood_max)}",
+                    'close_price_range': f"${float(cod_min)} - ${float(cod_max)}"
                 },
                 'processing_summary': f"Found {processed_count} contracts with historical data out of {total_tickers} expired contracts"
             }
         }
         
-        # Ensure clean JSON serialization
-        response = jsonify(response_data)
-        response.headers['Content-Type'] = 'application/json'
-        return response
+        # Return clean JSON response
+        return jsonify(response_data)
 
     except Exception as e:
+        import traceback
+        error_trace = traceback.format_exc()
         logger.error(f"Error scanning options: {e}")
-        return jsonify({'status': 'error', 'message': str(e)}), 500
+        logger.error(f"Full traceback: {error_trace}")
+        
+        return jsonify({
+            'status': 'error', 
+            'message': str(e),
+            'error_type': type(e).__name__
+        }), 500
 
 
 @app.route('/api/options/expired-contracts', methods=['GET'])

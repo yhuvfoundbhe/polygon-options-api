@@ -150,43 +150,71 @@ function loadMoreResults() {
         body: JSON.stringify(requestData)
     })
     .then(response => {
+        console.log('Raw response status:', response.status);
+        console.log('Raw response headers:', response.headers);
+        
         if (!response.ok) {
-            throw new Error(`HTTP error! status: ${response.status}`);
+            return response.text().then(text => {
+                console.error('Error response body:', text);
+                throw new Error(`HTTP ${response.status}: ${text}`);
+            });
         }
-        return response.json();
+        
+        return response.text().then(text => {
+            console.log('Raw response text (first 500 chars):', text.substring(0, 500));
+            try {
+                return JSON.parse(text);
+            } catch (parseError) {
+                console.error('JSON parse error:', parseError);
+                console.error('Response text:', text);
+                throw new Error(`Failed to parse JSON response: ${parseError.message}`);
+            }
+        });
     })
     .then(data => {
-        console.log('API Response:', data); // Debug logging
+        console.log('Parsed API Response:', data);
+        
+        if (!data || typeof data !== 'object') {
+            throw new Error('Invalid response: not an object');
+        }
         
         if (data.status === 'error') {
-            throw new Error(data.message);
+            throw new Error(data.message || 'Unknown error from server');
         }
 
-        // Ensure we have results array
-        if (!data.results || !Array.isArray(data.results)) {
-            throw new Error('Invalid response format: missing results array');
+        // Check for results array
+        const results = data.results || [];
+        if (!Array.isArray(results)) {
+            console.warn('Results is not an array:', results);
+            throw new Error('Invalid response format: results is not an array');
         }
+
+        console.log(`Processing ${results.length} results from server`);
 
         // Transform results to match frontend expectations
-        const transformedResults = data.results.map(result => {
+        const transformedResults = [];
+        
+        for (let i = 0; i < results.length; i++) {
+            const result = results[i];
             try {
-                return {
-                    'Ticker': result.ticker || 'N/A',
-                    'Date': result.date || 'N/A',
-                    'Open (OOD)': parseFloat(result.open) || 0,
-                    'Low (LOD)': parseFloat(result.low) || 0,
-                    'Close (COD)': parseFloat(result.close) || 0,
-                    'High (HOD)': parseFloat(result.high) || 0,
-                    'COD / LOD': parseFloat(result.close_low_ratio || 0).toFixed(4),
-                    'HOD / (HOD - COD)': parseFloat(result.close_power || 0).toFixed(4)
+                const transformed = {
+                    'Ticker': String(result.ticker || 'N/A'),
+                    'Date': String(result.date || 'N/A'),
+                    'Open (OOD)': Number(result.open) || 0,
+                    'Low (LOD)': Number(result.low) || 0,
+                    'Close (COD)': Number(result.close) || 0,
+                    'High (HOD)': Number(result.high) || 0,
+                    'COD / LOD': Number(result.close_low_ratio || 0).toFixed(4),
+                    'HOD / (HOD - COD)': Number(result.close_power || 0).toFixed(4)
                 };
+                transformedResults.push(transformed);
             } catch (e) {
-                console.error('Error transforming result:', result, e);
-                return null;
+                console.error(`Error transforming result ${i}:`, e, result);
+                // Continue with other results
             }
-        }).filter(result => result !== null); // Remove any null results
+        }
 
-        console.log(`Transformed ${transformedResults.length} results`); // Debug logging
+        console.log(`Successfully transformed ${transformedResults.length} results`);
 
         // Add new results to the table
         addResultsToTable(transformedResults);
@@ -198,7 +226,7 @@ function loadMoreResults() {
 
         // Update UI counters
         updateResultsCount();
-        updatePaginationStatus(data.count || transformedResults.length, data.count || transformedResults.length, transformedResults.length);
+        updatePaginationStatus(transformedResults.length, transformedResults.length, transformedResults.length);
 
         // Check if scan is complete and show appropriate message
         if (transformedResults.length === 0) {
@@ -230,6 +258,7 @@ function loadMoreResults() {
     })
     .catch(error => {
         console.error('Error loading more results:', error);
+        console.error('Error stack:', error.stack);
         
         // Show user-friendly error message
         let errorMessage = 'An error occurred while scanning options.';
@@ -272,33 +301,42 @@ function addResultsToTable(results) {
         try {
             const row = document.createElement('tr');
             
-            // Ensure all values are properly formatted
-            const ticker = result.Ticker || 'N/A';
-            const date = result.Date || 'N/A';
-            const open = parseFloat(result['Open (OOD)']) || 0;
-            const low = parseFloat(result['Low (LOD)']) || 0;
-            const close = parseFloat(result['Close (COD)']) || 0;
-            const high = parseFloat(result['High (HOD)']) || 0;
-            const codLod = result['COD / LOD'] || '0.0000';
-            const closePower = result['HOD / (HOD - COD)'] || '0.0000';
+            // Ensure all values are properly formatted with safe fallbacks
+            const ticker = String(result.Ticker || 'N/A');
+            const date = String(result.Date || 'N/A');
+            const open = Number(result['Open (OOD)']) || 0;
+            const low = Number(result['Low (LOD)']) || 0;
+            const close = Number(result['Close (COD)']) || 0;
+            const high = Number(result['High (HOD)']) || 0;
+            const codLod = String(result['COD / LOD'] || '0.0000');
+            const closePower = String(result['HOD / (HOD - COD)'] || '0.0000');
             
+            // Create safe HTML content
             row.innerHTML = `
-                <td><code>${ticker}</code></td>
-                <td>${date}</td>
+                <td><code>${escapeHtml(ticker)}</code></td>
+                <td>${escapeHtml(date)}</td>
                 <td>$${open.toFixed(2)}</td>
                 <td>$${low.toFixed(2)}</td>
                 <td>$${close.toFixed(2)}</td>
                 <td>$${high.toFixed(2)}</td>
-                <td><span class="badge bg-info">${codLod}</span></td>
-                <td><span class="badge bg-warning">${closePower}</span></td>
+                <td><span class="badge bg-info">${escapeHtml(codLod)}</span></td>
+                <td><span class="badge bg-warning">${escapeHtml(closePower)}</span></td>
             `;
             tbody.appendChild(row);
         } catch (e) {
             console.error(`Error creating table row ${index}:`, e, result);
+            // Continue with other rows
         }
     });
     
     console.log(`Table now has ${tbody.children.length} rows`);
+}
+
+// Helper function to escape HTML
+function escapeHtml(text) {
+    const div = document.createElement('div');
+    div.textContent = text;
+    return div.innerHTML;
 }
 
 // Setup infinite scroll
