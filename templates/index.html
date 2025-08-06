@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Options Trading Scanner</title>
+    <link href="https://cdn.replit.com/agent/bootstrap-agent-dark-theme.min.css" rel="stylesheet">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    <link href="{{ url_for('static', filename='css/custom.css') }}" rel="stylesheet">
+    <style>
+        /* Enhanced checkbox visibility */
+        .form-check-input[type="checkbox"] {
+            background-color: #dc3545 !important;
+            border: 2px solid #dc3545 !important;
+            border-radius: 0.25rem !important;
+            width: 1.2em !important;
+            height: 1.2em !important;
+            box-shadow: none !important;
+        }
+        .form-check-input[type="checkbox"]:checked {
+            background-color: #198754 !important;
+            border-color: #198754 !important;
+            box-shadow: none !important;
+        }
+        .form-check-input[type="checkbox"]:focus {
+            border-color: #ffc107 !important;
+            box-shadow: 0 0 0 0.25rem rgba(255, 193, 7, 0.25) !important;
+        }
+        .sortable {
+            cursor: pointer;
+            user-select: none;
+        }
+        .sortable:hover {
+            background-color: rgba(255, 255, 255, 0.1);
+        }
+    </style>
+</head>
+<body>
+    <div class="container my-4">
+        <!-- Header -->
+        <div class="row mb-4">
+            <div class="col-12">
+                <div class="text-center mb-3">
+                    <h1 class="display-4 mb-2">
+                        <i class="fas fa-chart-line me-3"></i>
+                        Options Trading Scanner
+                    </h1>
+                    <p class="lead text-muted mb-0">
+                        View all available options contracts using Polygon.io market data
+                    </p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Flash Messages -->
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+                <div class="row mb-4">
+                    <div class="col-12">
+                        {% for category, message in messages %}
+                            <div class="alert alert-{{ 'danger' if category == 'error' else category }} alert-dismissible fade show" role="alert">
+                                <i class="fas fa-{{ 'exclamation-triangle' if category == 'error' else 'info-circle' if category == 'info' else 'check-circle' }} me-2"></i>
+                                {{ message }}
+                                <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+                            </div>
+                        {% endfor %}
+                    </div>
+                </div>
+            {% endif %}
+        {% endwith %}
+
+        <!-- Scanner Form -->
+        <div class="row mb-5">
+            <div class="col-12">
+                <div class="card shadow">
+                    <div class="card-header">
+                        <h3 class="card-title mb-0">
+                            <i class="fas fa-search me-2"></i>
+                            Scanner Configuration
+                        </h3>
+                    </div>
+                    <div class="card-body">
+                        <form method="POST" id="scannerForm" onsubmit="return false;">
+                            <div class="row">
+                                <!-- Ticker Symbols -->
+                                <div class="col-lg-6 mb-3">
+                                    <label for="tickers" class="form-label">
+                                        <i class="fas fa-tags me-1"></i>
+                                        OCC Ticker Symbols
+                                    </label>
+                                    <textarea class="form-control" id="tickers" name="tickers" rows="4" 
+                                              placeholder="Enter symbols or option tickers (one per line)&#10;Examples:&#10;AAPL&#10;.AAPL250822C230&#10;SPY.250117C450.000" 
+                                              required>{{ form_data.get('tickers', 'AAPL\nTSLA\nSPY\nMSFT\nNVDA') }}</textarea>
+                                    <div class="form-text">
+                                        <strong>Three formats supported:</strong>
+                                        <br>• <strong>Stock symbols:</strong> AAPL, TSLA, SPY (scans all options for that stock)
+                                        <br>• <strong>Traditional format:</strong> .AAPL250822C230 (simplified format)
+                                        <br>• <strong>OCC format:</strong> SYMBOL.YYMMDDX###.### (full OCC standard)
+                                    </div>
+                                </div>
+
+                                <!-- Date Range -->
+                                <div class="col-lg-6 mb-3">
+                                    <div class="row">
+                                        <div class="col-6">
+                                            <label for="start_date" class="form-label">
+                                                <i class="fas fa-calendar-alt me-1"></i>
+                                                Start Date
+                                            </label>
+                                            <input type="date" class="form-control" id="start_date" name="start_date" 
+                                                   value="{{ form_data.get('start_date', '') }}" required>
+                                        </div>
+                                        <div class="col-6">
+                                            <label for="end_date" class="form-label">
+                                                <i class="fas fa-calendar-alt me-1"></i>
+                                                End Date
+                                            </label>
+                                            <input type="date" class="form-control" id="end_date" name="end_date" 
+                                                   value="{{ form_data.get('end_date', '') }}" required>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="row">
+                                <!-- Multiplier Criteria -->
+                                <div class="col-lg-3 mb-3">
+                                    <label for="multiplier" class="form-label">
+                                        <i class="fas fa-calculator me-1"></i>
+                                        COD/LOD Multiplier
+                                    </label>
+                                    <input type="number" class="form-control" id="multiplier" name="multiplier" 
+                                           step="0.1" min="0" value="{{ form_data.get('multiplier', '4.0') }}" required>
+                                    <div class="form-text">Minimum ratio of Close to Low</div>
+                                </div>
+
+                                <div class="col-lg-3 mb-3">
+                                    <label for="close_power" class="form-label">
+                                        <i class="fas fa-bolt me-1"></i>
+                                        Close Power
+                                    </label>
+                                    <input type="number" class="form-control" id="close_power" name="close_power" 
+                                           step="0.1" min="0" value="{{ form_data.get('close_power', '2.0') }}" required>
+                                    <div class="form-text">COD/(HOD-COD) ratio</div>
+                                </div>
+
+                                <!-- LOD Range -->
+                                <div class="col-lg-3 mb-3">
+                                    <label class="form-label">
+                                        <i class="fas fa-arrow-down me-1"></i>
+                                        LOD Range
+                                    </label>
+                                    <div class="input-group">
+                                        <input type="number" class="form-control" id="lod_min" name="lod_min" 
+                                               step="0.01" min="0" placeholder="Min" value="{{ form_data.get('lod_min', '0.01') }}" required>
+                                        <span class="input-group-text">-</span>
+                                        <input type="number" class="form-control" id="lod_max" name="lod_max" 
+                                               step="0.01" min="0" placeholder="Max" value="{{ form_data.get('lod_max', '0.3') }}" required>
+                                    </div>
+                                </div>
+
+                                <!-- OOD Range -->
+                                <div class="col-lg-3 mb-3">
+                                    <label class="form-label">
+                                        <i class="fas fa-door-open me-1"></i>
+                                        OOD Range
+                                    </label>
+                                    <div class="input-group">
+                                        <input type="number" class="form-control" id="ood_min" name="ood_min" 
+                                               step="0.01" min="0" placeholder="Min" value="{{ form_data.get('ood_min', '0.01') }}" required>
+                                        <span class="input-group-text">-</span>
+                                        <input type="number" class="form-control" id="ood_max" name="ood_max" 
+                                               step="0.01" min="0" placeholder="Max" value="{{ form_data.get('ood_max', '0.9') }}" required>
+                                    </div>
+                                </div>
+
+                                <!-- COD Range -->
+                                <div class="col-lg-3 mb-3">
+                                    <label class="form-label">
+                                        <i class="fas fa-door-closed me-1"></i>
+                                        COD Range
+                                    </label>
+                                    <div class="input-group">
+                                        <input type="number" class="form-control" id="cod_min" name="cod_min" 
+                                               step="0.01" min="0" placeholder="Min" value="{{ form_data.get('cod_min', '0.7') }}" required>
+                                        <span class="input-group-text">-</span>
+                                        <input type="number" class="form-control" id="cod_max" name="cod_max" 
+                                               step="0.01" min="0" placeholder="Max" value="{{ form_data.get('cod_max', '222') }}" required>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="row mt-4">
+                                <div class="col-12">
+                                    <!-- Overnight Mode Option -->
+                                    <div class="d-flex justify-content-center mb-3">
+                                        <div class="form-check">
+                                            <input class="form-check-input" type="checkbox" id="overnightMode" name="overnight_mode" 
+                                                   style="transform: scale(1.3);" 
+                                                   {% if form_data.get('overnight_mode') %}checked{% endif %}>
+                                            <label class="form-check-label" for="overnightMode" style="margin-left: 0.5rem;">
+                                                <i class="fas fa-moon me-2"></i>
+                                                <strong>Overnight Mode</strong> - Fetch all data in one comprehensive scan
+                                            </label>
+                                        </div>
+                                    </div>
+
+                                    <!-- Primary action button -->
+                                    <div class="d-grid mb-3">
+                                        <button type="submit" class="btn btn-primary btn-lg" id="scanButton">
+                                            <i class="fas fa-search me-2"></i>
+                                            Start Scan
+                                        </button>
+                                    </div>
+
+                                    <!-- Secondary action buttons -->
+                                    <div class="d-flex flex-wrap justify-content-center gap-2">
+                                        <div class="d-flex gap-2">
+                                            <button type="button" class="btn btn-success px-4" onclick="saveParameters()">
+                                                <i class="fas fa-save me-2"></i>
+                                                Save Parameters
+                                            </button>
+                                            <button type="button" class="btn btn-info px-4" onclick="loadParameters()">
+                                                <i class="fas fa-upload me-2"></i>
+                                                Load Parameters
+                                            </button>
+                                        </div>
+                                        <button type="button" class="btn btn-outline-secondary px-4" onclick="resetForm()">
+                                            <i class="fas fa-undo me-2"></i>
+                                            Reset
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Loading Indicator -->
+        <div id="loadingIndicator" class="row mb-4" style="display: none;">
+            <div class="col-12">
+                <div class="alert alert-info text-center">
+                    <div class="spinner-border spinner-border-sm me-2" role="status">
+                        <span class="visually-hidden">Loading...</span>
+                    </div>
+                    Scanning options... This may take several minutes due to API rate limits.
+                </div>
+            </div>
+        </div>
+
+        <!-- Results Section -->
+        <div id="resultsSection" class="row" style="display: none;">
+            <div class="col-12">
+                <div class="card shadow">
+                    <div class="card-header d-flex justify-content-between align-items-center">
+                        <h3 class="card-title mb-0">
+                            <i class="fas fa-table me-2"></i>
+                            Scan Results (<span id="resultsCount">0</span> matches)
+                        </h3>
+                        <div>
+                            <button type="button" class="btn btn-outline-secondary" onclick="clearResults()">
+                                <i class="fas fa-trash me-2"></i>
+                                Clear Results
+                            </button>
+                        </div>
+                    </div>
+                    <div class="card-body p-0">
+                        <div class="table-responsive">
+                            <table class="table table-striped table-hover mb-0" id="resultsTable">
+                                <thead class="table-dark">
+                                    <tr>
+                                        <th class="sortable" data-column="0">
+                                            <i class="fas fa-code me-1"></i>Option Ticker
+                                            <i class="fas fa-sort ms-1"></i>
+                                        </th>
+                                        <th class="sortable" data-column="1">
+                                            <i class="fas fa-calendar me-1"></i>Date
+                                            <i class="fas fa-sort ms-1"></i>
+                                        </th>
+                                        <th class="sortable" data-column="2">
+                                            <i class="fas fa-door-open me-1"></i>Open (OOD)
+                                            <i class="fas fa-sort ms-1"></i>
+                                        </th>
+                                        <th class="sortable" data-column="3">
+                                            <i class="fas fa-arrow-down me-1"></i>Low (LOD)
+                                            <i class="fas fa-sort ms-1"></i>
+                                        </th>
+                                        <th class="sortable" data-column="4">
+                                            <i class="fas fa-door-closed me-1"></i>Close (COD)
+                                            <i class="fas fa-sort ms-1"></i>
+                                        </th>
+                                        <th class="sortable" data-column="5">
+                                            <i class="fas fa-arrow-up me-1"></i>High (HOD)
+                                            <i class="fas fa-sort ms-1"></i>
+                                        </th>
+                                        <th class="sortable" data-column="6">
+                                            <i class="fas fa-calculator me-1"></i>COD / LOD
+                                            <i class="fas fa-sort ms-1"></i>
+                                        </th>
+                                        <th class="sortable" data-column="7">
+                                            <i class="fas fa-bolt me-1"></i>HOD / (HOD - COD)
+                                            <i class="fas fa-sort ms-1"></i>
+                                        </th>
+                                    </tr>
+                                </thead>
+                                <tbody id="resultsTableBody">
+                                    {% if results %}
+                                        {% for result in results %}
+                                        <tr>
+                                            <td><code>{{ result['Ticker'] }}</code></td>
+                                            <td>{{ result['Date'] }}</td>
+                                            <td>${{ "%.2f"|format(result['Open (OOD)']) }}</td>
+                                            <td>${{ "%.2f"|format(result['Low (LOD)']) }}</td>
+                                            <td>${{ "%.2f"|format(result['Close (COD)']) }}</td>
+                                            <td>${{ "%.2f"|format(result['High (HOD)']) }}</td>
+                                            <td><span class="badge bg-info">{{ result['COD / LOD'] }}</span></td>
+                                            <td><span class="badge bg-warning">{{ result['HOD / (HOD - COD)'] }}</span></td>
+                                        </tr>
+                                        {% endfor %}
+                                    {% endif %}
+                                </tbody>
+                            </table>
+                        </div>
+
+                        <!-- Infinite Scroll Loading Indicator -->
+                        <div id="scrollLoadingIndicator" class="text-center p-3" style="display: none;">
+                            <div class="spinner-border spinner-border-sm me-2" role="status">
+                                <span class="visually-hidden">Loading more...</span>
+                            </div>
+                            Loading more results...
+                        </div>
+
+                        <!-- Pagination Status -->
+                        <div id="paginationStatus" class="text-center p-3 text-muted" style="display: none;">
+                            <small>Showing <span id="currentCount">0</span> of <span id="totalCount">0</span> total options processed</small>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Scripts -->
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="{{ url_for('static', filename='js/scanner.js') }}"></script>
+</body>
+</html>

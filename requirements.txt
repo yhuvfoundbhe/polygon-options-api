@@ -1,0 +1,10 @@
+flask
+requests
+python-dotenv
+pandas
+numpy
+fla
+polygon-api-client
+plotly
+flask-cors
+polygon

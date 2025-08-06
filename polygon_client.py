@@ -1,0 +1,258 @@
+import requests
+import time
+import logging
+from datetime import datetime, timedelta
+from typing import Dict, List, Optional, Tuple
+from config import Config
+from polygon import RESTClient
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
+
+class PolygonClient:
+    def __init__(self):
+        self.api_key = Config.POLYGON_API_KEY
+        self.base_url = 'https://api.polygon.io'
+        self.session = requests.Session()
+        # Initialize the polygon REST client like in the original script
+        self.polygon_client = RESTClient(self.api_key)
+
+    def _make_request(self, endpoint: str, params: Dict = None) -> Dict:
+        if params is None:
+            params = {}
+
+        params['apiKey'] = self.api_key
+
+        for attempt in range(Config.MAX_RETRIES):
+            try:
+                # Add small delay to prevent rate limiting
+                if attempt > 0:
+                    time.sleep(Config.RETRY_DELAY)
+
+                response = self.session.get(f"{self.base_url}{endpoint}", params=params)
+                response.raise_for_status()
+                return response.json()
+            except requests.exceptions.RequestException as e:
+                logger.warning(f"Request failed (attempt {attempt + 1}/{Config.MAX_RETRIES}): {e}")
+                if attempt < Config.MAX_RETRIES - 1:
+                    time.sleep(Config.RETRY_DELAY * 2)  # Longer delay on retry
+                else:
+                    raise e
+
+    def get_options_contracts(self, underlying_asset: str = 'AAPL', 
+                            contract_type: Optional[str] = None,
+                            expiration_date: Optional[str] = None,
+                            strike_price: Optional[float] = None,
+                            limit: int = 1000) -> List:
+        """
+        Get options contracts using the polygon library like in the original script
+        """
+        try:
+            logger.info(f"Fetching options contracts for {underlying_asset} with limit {limit}")
+
+            # Use the polygon library's list_options_contracts method like in original script
+            contracts = []
+            for contract in self.polygon_client.list_options_contracts(
+                underlying_ticker=underlying_asset, 
+                limit=limit
+            ):
+                contracts.append(contract)
+
+            logger.info(f"Found {len(contracts)} contracts for {underlying_asset}")
+            return contracts
+
+        except Exception as e:
+            logger.error(f"Error fetching options contracts for {underlying_asset}: {e}")
+            return []
+
+    def get_options_ohlcv(self, ticker: str, from_date: str, to_date: str, 
+                         timeframe: str = 'day') -> Dict:
+        """
+        Get options OHLCV data using the polygon library like in the original script
+        """
+        try:
+            logger.info(f"Fetching OHLCV data for {ticker} from {from_date} to {to_date}")
+
+            # Use the polygon library's get_aggs method like in original script
+            # Convert timeframe to multiplier and timespan
+            multiplier = 1
+            timespan = timeframe
+
+            if timeframe == 'minute':
+                timespan = 'minute'
+            elif timeframe == 'hour':
+                timespan = 'hour'
+            elif timeframe == 'day':
+                timespan = 'day'
+
+            # Get the data using get_aggs like in original script
+            aggs_data = self.polygon_client.get_aggs(
+                ticker=ticker,
+                multiplier=multiplier,
+                timespan=timespan,
+                from_=from_date,
+                to=to_date
+            )
+
+            # Convert to the expected format (matching data_processor expectations)
+            results = []
+            for agg in aggs_data:
+                results.append({
+                    't': agg.timestamp,  # timestamp in milliseconds
+                    'o': agg.open,       # open price
+                    'h': agg.high,       # high price
+                    'l': agg.low,        # low price
+                    'c': agg.close,      # close price
+                    'v': agg.volume      # volume
+                })
+
+            return {
+                'results': results,
+                'ticker': ticker,
+                'queryCount': len(results),
+                'resultsCount': len(results)
+            }
+
+        except Exception as e:
+            logger.error(f"Error fetching OHLCV data for {ticker}: {e}")
+            return {'results': [], 'ticker': ticker, 'queryCount': 0, 'resultsCount': 0}
+
+    def get_option_ticker_format(self, symbol: str, expiration: str, 
+                                contract_type: str, strike: float) -> str:
+        date_obj = time.strptime(expiration, '%Y-%m-%d')
+        date_str = time.strftime('%y%m%d', date_obj)
+
+        contract_letter = 'C' if contract_type.lower() == 'call' else 'P'
+        strike_str = f"{int(strike * 1000):08d}"
+
+        return f"O:{symbol}{date_str}{contract_letter}{strike_str}"
+
+    def find_expired_options_contracts(self, symbol: str, start_date: str, end_date: str) -> List[str]:
+        """
+        Find all expired options contracts for a stock symbol within a date range
+        Returns list of option tickers in Polygon format
+        """
+        try:
+            logger.info(f"Finding expired options contracts for {symbol} from {start_date} to {end_date}")
+
+            # Get all options contracts for the underlying symbol
+            contracts = self.get_options_contracts(
+                underlying_asset=symbol,
+                contract_type=None,  # Get both calls and puts
+                expiration_date=None,  # Get all expirations
+                strike_price=None  # Get all strikes
+            )
+
+            logger.info(f"Found {len(contracts)} total contracts for {symbol}")
+
+            # Filter contracts that expired within the date range
+            expired_tickers = []
+            start_dt = datetime.strptime(start_date, '%Y-%m-%d')
+            end_dt = datetime.strptime(end_date, '%Y-%m-%d')
+
+            for contract in contracts:
+                exp_date_str = contract.get('expiration_date')
+                if exp_date_str:
+                    exp_date = datetime.strptime(exp_date_str, '%Y-%m-%d')
+
+                    # Check if contract expired within our date range
+                    if start_dt <= exp_date <= end_dt:
+                        ticker = contract.get('ticker')
+                        if ticker:
+                            expired_tickers.append(ticker)
+
+            logger.info(f"Found {len(expired_tickers)} expired contracts for {symbol} in date range")
+            return expired_tickers[:50]  # Limit to 50 contracts to avoid rate limits
+
+        except Exception as e:
+            logger.error(f"Error finding expired contracts for {symbol}: {e}")
+            return [] 
+
+    def get_expired_options_contracts(self, underlying_asset: str = 'AAPL', 
+                                    start_date: str = None, 
+                                    end_date: str = None,
+                                    limit: int = 1000) -> List:
+        """
+        Get only expired options contracts within a date range for faster processing
+        """
+        try:
+            logger.info(f"Fetching expired options contracts for {underlying_asset} from {start_date} to {end_date}")
+
+            # Convert dates to datetime objects for comparison
+            start_dt = datetime.strptime(start_date, '%Y-%m-%d') if start_date else datetime.now() - timedelta(days=365)
+            end_dt = datetime.strptime(end_date, '%Y-%m-%d') if end_date else datetime.now()
+
+            # Get all options contracts for the symbol
+            contracts = []
+            for contract in self.polygon_client.list_options_contracts(
+                underlying_ticker=underlying_asset, 
+                limit=limit
+            ):
+                contracts.append(contract)
+
+            logger.info(f"Found {len(contracts)} total contracts for {underlying_asset}")
+
+            # Filter for expired contracts within date range
+            expired_contracts = []
+            for contract in contracts:
+                try:
+                    # Try to extract expiration date from ticker first (most reliable)
+                    if hasattr(contract, 'ticker'):
+                        ticker = contract.ticker
+                        # Extract date from ticker format like O:AAPL250117C00200000
+                        if len(ticker) > 12 and ticker.startswith('O:'):
+                            # Format: O:AAPL250117C00200000 (YYMMDD)
+                            date_part = ticker[6:12]  # Extract YYMMDD part
+                            try:
+                                year = int('20' + date_part[:2])
+                                month = int(date_part[2:4])
+                                day = int(date_part[4:6])
+                                exp_date = datetime(year, month, day)
+
+                                # Check if contract expired within our date range
+                                if start_dt <= exp_date <= end_dt:
+                                    expired_contracts.append(contract)
+                                    logger.debug(f"Added expired contract: {ticker} with expiration {exp_date}")
+                            except ValueError as e:
+                                logger.debug(f"Could not parse date from ticker {ticker}: {e}")
+                                continue
+                        else:
+                            logger.debug(f"Ticker format not recognized: {ticker}")
+                            continue
+                    else:
+                        logger.debug(f"No ticker found for contract: {contract}")
+                        continue
+
+                except Exception as e:
+                    logger.debug(f"Error processing contract {contract}: {e}")
+                    continue
+
+            logger.info(f"Found {len(expired_contracts)} expired contracts for {underlying_asset} in date range")
+            return expired_contracts
+
+        except Exception as e:
+            logger.error(f"Error fetching expired options contracts for {underlying_asset}: {e}")
+            return [] 
+
+    def get_recent_options_contracts(self, underlying_asset: str = 'AAPL', 
+                                   limit: int = 100) -> List:
+        """
+        Get recent options contracts for faster processing (simpler approach)
+        """
+        try:
+            logger.info(f"Fetching recent options contracts for {underlying_asset}")
+
+            # Get recent options contracts for the symbol
+            contracts = []
+            for contract in self.polygon_client.list_options_contracts(
+                underlying_ticker=underlying_asset, 
+                limit=limit
+            ):
+                contracts.append(contract)
+
+            logger.info(f"Found {len(contracts)} recent contracts for {underlying_asset}")
+            return contracts
+
+        except Exception as e:
+            logger.error(f"Error fetching recent options contracts for {underlying_asset}: {e}")
+            return [] 
