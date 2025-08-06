@@ -4,7 +4,9 @@ from dotenv import load_dotenv
 load_dotenv()
 
 class Config:
-    POLYGON_API_KEY = os.getenv('POLYGON_API_KEY', 'pAIn66C0pvSwpj52WJcF40Ov_inJ3CcP')
+    POLYGON_API_KEY = os.getenv('POLYGON_API_KEY')
+    if not POLYGON_API_KEY:
+        raise ValueError("POLYGON_API_KEY environment variable is required")
     SECRET_KEY = 'replit-verify=1f442a59-072f-4039-bf58-21f9a31299c8'
     DEBUG = os.getenv('DEBUG', 'False').lower() == 'true'
 
