@@ -4,6 +4,10 @@ import logging
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Tuple
 from config import Config
+import asyncio
+import aiohttp
+from concurrent.futures import ThreadPoolExecutor
+import threading
 
 try:
     from polygon import RESTClient
@@ -21,9 +25,21 @@ class PolygonClient:
     def __init__(self):
         self.api_key = Config.POLYGON_API_KEY
         self.base_url = 'https://api.polygon.io'
+        # Increase connection pool size for better performance
         self.session = requests.Session()
-        # Initialize the polygon REST client like in the original script
+        adapter = requests.adapters.HTTPAdapter(
+            pool_connections=100,
+            pool_maxsize=100,
+            max_retries=3
+        )
+        self.session.mount('http://', adapter)
+        self.session.mount('https://', adapter)
+        
+        # Initialize the polygon REST client
         self.polygon_client = RESTClient(self.api_key)
+        
+        # Thread pool for concurrent requests
+        self.executor = ThreadPoolExecutor(max_workers=10)
 
     def _make_request(self, endpoint: str, params: Dict = None) -> Dict:
         if params is None:
@@ -76,12 +92,10 @@ class PolygonClient:
     def get_options_ohlcv(self, ticker: str, from_date: str, to_date: str, 
                          timeframe: str = 'day') -> Dict:
         """
-        Get options OHLCV data using the polygon library like in the original script
+        Get options OHLCV data using the polygon library - optimized version
         """
         try:
-            logger.info(f"Fetching OHLCV data for {ticker} from {from_date} to {to_date}")
-            
-            # Use the polygon REST client to get aggregates
+            # Use the polygon REST client to get aggregates with minimal logging
             aggs = []
             for agg in self.polygon_client.get_aggs(
                 ticker=ticker,
@@ -108,6 +122,38 @@ class PolygonClient:
         except Exception as e:
             logger.error(f"Error fetching OHLCV data for {ticker}: {e}")
             return {'results': [], 'status': 'ERROR', 'error': str(e)}
+
+    def get_batch_options_ohlcv(self, tickers: List[str], from_date: str, to_date: str, 
+                               max_workers: int = 10) -> Dict[str, Dict]:
+        """
+        Get OHLCV data for multiple tickers concurrently
+        """
+        results = {}
+        
+        def fetch_single_ticker(ticker):
+            try:
+                return ticker, self.get_options_ohlcv(ticker, from_date, to_date)
+            except Exception as e:
+                logger.error(f"Batch error for {ticker}: {e}")
+                return ticker, {'results': [], 'status': 'ERROR', 'error': str(e)}
+        
+        # Process in batches to avoid overwhelming the API
+        batch_size = 50
+        for i in range(0, len(tickers), batch_size):
+            batch = tickers[i:i + batch_size]
+            logger.info(f"Processing batch {i//batch_size + 1}: {len(batch)} tickers")
+            
+            with ThreadPoolExecutor(max_workers=min(max_workers, len(batch))) as executor:
+                batch_results = list(executor.map(fetch_single_ticker, batch))
+            
+            for ticker, result in batch_results:
+                results[ticker] = result
+            
+            # Small delay between batches to respect rate limits
+            if i + batch_size < len(tickers):
+                time.sleep(0.1)
+        
+        return results
 
     def get_recent_options_contracts(self, underlying_asset: str = 'AAPL', limit: int = 100) -> List:
         """
@@ -202,7 +248,7 @@ class PolygonClient:
     def get_all_expired_contracts_paginated(self, underlying_asset: str = 'AAPL', 
                                           start_date: str = None, 
                                           end_date: str = None,
-                                          max_pages: int = 5) -> List:
+                                          max_pages: int = 10) -> List:
         """
         Get expired contracts with pagination to fetch more results
         """

@@ -9,8 +9,10 @@ class Config:
     DEBUG = os.getenv('DEBUG', 'False').lower() == 'true'
     
     # API Configuration for better performance
-    MAX_RETRIES = 3
-    RETRY_DELAY = 0.5  # Reduced for faster processing
+    MAX_RETRIES = 2
+    RETRY_DELAY = 0.1  # Minimal delay for faster processing
+    BATCH_SIZE = 50    # Process in batches
+    MAX_WORKERS = 10   # Concurrent workers
     
     # Filter Configuration
     CLOSE_POWER_MIN = 0.1

@@ -423,59 +423,58 @@ def scan_options():
 
         logger.info(f"🚀 Starting processing of {total_tickers} expired contract tickers...")
 
+        # Process tickers in batches for much faster performance
+        logger.info(f"🚀 Starting BATCH processing of {total_tickers} expired contract tickers...")
+        
+        # Get all OHLCV data in batches (much faster than sequential)
+        batch_ohlcv_data = polygon_client.get_batch_options_ohlcv(
+            tickers=tickers,
+            from_date=start_date,
+            to_date=end_date,
+            max_workers=10
+        )
+        
+        logger.info(f"✅ Batch OHLCV fetch complete for {len(batch_ohlcv_data)} tickers")
+        
+        # Process the fetched data
         for i, ticker in enumerate(tickers):
             try:
-                # Progress tracking
-                progress = (i + 1) / total_tickers * 100
-                logger.info(f"[{progress:.1f}%] Processing ticker {i+1}/{total_tickers}: {ticker}")
+                # Progress tracking (less frequent logging)
+                if i % 100 == 0 or i == len(tickers) - 1:
+                    progress = (i + 1) / total_tickers * 100
+                    logger.info(f"[{progress:.1f}%] Processing results for ticker {i+1}/{total_tickers}: {ticker}")
 
-                # Smaller delay to prevent rate limiting but process faster
-                if i > 0:
-                    time.sleep(0.1)  # Reduced to 100ms for faster processing
-                raw_data = polygon_client.get_options_ohlcv(
-                    ticker=ticker,
-                    from_date=start_date,
-                    to_date=end_date,
-                    timeframe='day')
-
+                raw_data = batch_ohlcv_data.get(ticker, {'results': [], 'status': 'ERROR'})
                 processed_count += 1
 
                 # Early exit if no data to avoid processing
                 if not raw_data.get('results'):
-                    logger.debug(f"No OHLCV data found for {ticker}, skipping...")
                     continue
-
-                logger.debug(f"Found {len(raw_data.get('results', []))} data points for {ticker}")
 
                 if data_processor.validate_data(raw_data):
                     # Handle empty results
                     if not raw_data.get('results'):
-                        logger.debug(f"No historical data for {ticker}")
                         continue
 
                     processed_data = data_processor.process_ohlcv_data(raw_data['results'])
                     data_points = len(processed_data.get('calculations', []))
                     
-                    if data_points > 0:
+                    # Only log significant finds
+                    if data_points > 0 and i % 50 == 0:
                         logger.info(f"✅ {ticker}: {data_points} trading days found")
 
-                    for i, calc in enumerate(
-                            processed_data.get('calculations', [])):
+                    for calc_idx, calc in enumerate(processed_data.get('calculations', [])):
                         close_power_val = calc.get('close_power', 0)
                         close_low_ratio = calc.get('close_low_ratio', 0)
 
                         # Get OHLC values for additional filtering
-                        open_val = processed_data['open_data'][i]['value']
-                        close_val = processed_data['close_data'][i]['value']
+                        open_val = processed_data['open_data'][calc_idx]['value']
+                        close_val = processed_data['close_data'][calc_idx]['value']
 
                         # Calculate open/close ratio
                         ood_ratio = close_val / open_val if open_val > 0 else 1.0
 
-                        logger.info(
-                            f"Checking filters for {ticker} on {processed_data['close_data'][i]['timestamp'].strftime('%Y-%m-%d')}: close_power={close_power_val:.4f}, close_low_ratio={close_low_ratio:.4f}, ood_ratio={ood_ratio:.4f}"
-                        )
-
-                        # Apply all filters with detailed logging
+                        # Apply all filters quickly without excessive logging
                         close_power_pass = close_power_val >= close_power
                         lod_min_pass = close_low_ratio >= lod_min
                         lod_max_pass = close_low_ratio <= lod_max
@@ -484,16 +483,8 @@ def scan_options():
                         cod_min_pass = close_val >= cod_min
                         cod_max_pass = close_val <= cod_max
 
-                        logger.info(
-                            f"Filter results for {ticker} on {processed_data['close_data'][i]['timestamp'].strftime('%Y-%m-%d')}: "
-                            f"close_power={close_power_val:.4f}>={close_power} ({close_power_pass}), "
-                            f"close_low_ratio={close_low_ratio:.4f} in [{lod_min},{lod_max}] ({lod_min_pass and lod_max_pass}), "
-                            f"ood_ratio={ood_ratio:.4f} in [{ood_min},{ood_max}] ({ood_min_pass and ood_max_pass}), "
-                            f"close_val={close_val:.2f} in [{cod_min},{cod_max}] ({cod_min_pass and cod_max_pass})"
-                        )
-
                         # Apply filters and store results
-                        if processed_data['close_data'][i]['value'] > 0:  # Valid price data
+                        if processed_data['close_data'][calc_idx]['value'] > 0:  # Valid price data
 
                             # Check if it passes the actual filters
                             passes_filters = (close_power_pass and lod_min_pass and lod_max_pass
@@ -502,27 +493,21 @@ def scan_options():
                             
                             # Only add results that pass ALL filters
                             if passes_filters:
-                                logger.info(f"🎯 MATCH FOUND: {ticker} on {processed_data['close_data'][i]['timestamp'].strftime('%Y-%m-%d')}!")
+                                logger.info(f"🎯 MATCH FOUND: {ticker} on {processed_data['close_data'][calc_idx]['timestamp'].strftime('%Y-%m-%d')}!")
                                 
                                 results.append({
                                     'ticker': ticker,
-                                    'date': processed_data['close_data'][i]['timestamp'].strftime('%Y-%m-%d'),
+                                    'date': processed_data['close_data'][calc_idx]['timestamp'].strftime('%Y-%m-%d'),
                                     'open': open_val,
-                                    'low': processed_data['low_data'][i]['value'],
+                                    'low': processed_data['low_data'][calc_idx]['value'],
                                     'close': close_val,
-                                    'high': processed_data['high_data'][i]['value'],
-                                    'volume': processed_data['volume_data'][i]['value'],
+                                    'high': processed_data['high_data'][calc_idx]['value'],
+                                    'volume': processed_data['volume_data'][calc_idx]['value'],
                                     'close_power': close_power_val,
                                     'close_low_ratio': close_low_ratio,
                                     'ood_ratio': ood_ratio,
                                     'passes_filters': True
                                 })
-                            else:
-                                logger.debug(f"Data found for {ticker} but doesn't meet filter criteria")
-                else:
-                    logger.error(
-                        f"Invalid data received for ticker {ticker}: {raw_data}"
-                    )
 
             except Exception as e:
                 logger.error(f"Error processing ticker {ticker}: {e}")
