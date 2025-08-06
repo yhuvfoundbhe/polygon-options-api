@@ -1,0 +1,67 @@
+import requests
+import datetime
+
+# Polygon API key
+API_KEY = "pAIn66C0pvSwpj52WJcF40Ov_inJ3CcP"
+
+# Base URL
+BASE_URL = "https://api.polygon.io"
+
+# Symbol for the underlying asset (e.g., "AAPL")
+UNDERLYING_SYMBOL = "AAPL"
+
+# Date range for expired contracts (2 years back from today)
+today = datetime.date.today()
+two_years_ago = today - datetime.timedelta(days=730)
+
+def fetch_expired_option_contracts(symbol, api_key, from_date, to_date, limit=1000):
+    url = f"{BASE_URL}/v3/reference/options/contracts"
+
+    params = {
+        "underlying_ticker": symbol,
+        "expired": True,
+        "expiration_date.gte": from_date.isoformat(),
+        "expiration_date.lte": to_date.isoformat(),
+        "limit": limit,
+        "apiKey": api_key
+    }
+
+    response = requests.get(url, params=params)
+    response.raise_for_status()
+
+    contracts = response.json().get("results", [])
+    return contracts
+
+def fetch_option_data(option_symbol, api_key):
+    url = f"{BASE_URL}/v2/aggs/ticker/{option_symbol}/range/1/day/{two_years_ago}/{today}"
+    params = {
+        "adjusted": "true",
+        "sort": "asc",
+        "limit": 50000,
+        "apiKey": api_key
+    }
+
+    response = requests.get(url, params=params)
+    if response.status_code == 200:
+        return response.json()
+    else:
+        print(f"Failed to fetch data for {option_symbol}: {response.status_code}")
+        return None
+
+def main():
+    print(f"Fetching expired contracts for {UNDERLYING_SYMBOL} between {two_years_ago} and {today}")
+    contracts = fetch_expired_option_contracts(UNDERLYING_SYMBOL, API_KEY, two_years_ago, today)
+
+    print(f"Found {len(contracts)} expired contracts.")
+    for contract in contracts[:5]:  # Limit to first 5 for demo purposes
+        option_symbol = contract['ticker']
+        print(f"\nFetching data for {option_symbol}")
+        data = fetch_option_data(option_symbol, API_KEY)
+        if data and 'results' in data:
+            for day_data in data['results']:
+                print(day_data)
+        else:
+            print("No data found.")
+
+if __name__ == "__main__":
+    main()
