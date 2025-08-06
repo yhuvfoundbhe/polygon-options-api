@@ -527,7 +527,7 @@ def scan_options():
         
         logger.info("=" * 80)
 
-        return jsonify({
+        response_data = {
             'status': 'success',
             'results': results,
             'count': len(results),
@@ -544,7 +544,12 @@ def scan_options():
                 },
                 'processing_summary': f"Found {processed_count} contracts with historical data out of {total_tickers} expired contracts"
             }
-        })
+        }
+        
+        # Ensure clean JSON serialization
+        response = jsonify(response_data)
+        response.headers['Content-Type'] = 'application/json'
+        return response
 
     except Exception as e:
         logger.error(f"Error scanning options: {e}")

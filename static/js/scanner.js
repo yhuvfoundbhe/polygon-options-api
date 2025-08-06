@@ -16,6 +16,8 @@ document.addEventListener('DOMContentLoaded', function() {
     if (scannerForm) {
         scannerForm.addEventListener('submit', function(e) {
             e.preventDefault(); // Prevent default form submission
+            
+            console.log('Form submitted'); // Debug log
 
             // Reset pagination state
             currentPage = 1;
@@ -28,20 +30,28 @@ document.addEventListener('DOMContentLoaded', function() {
             clearSessionCache();
 
             // Get form data
-            currentScanParams = {
-                tickers: document.getElementById('tickers').value.trim().split('\n').filter(t => t.trim()),
-                start_date: document.getElementById('start_date').value,
-                end_date: document.getElementById('end_date').value,
-                multiplier: parseFloat(document.getElementById('multiplier').value),
-                close_power: parseFloat(document.getElementById('close_power').value),
-                lod_min: parseFloat(document.getElementById('lod_min').value),
-                lod_max: parseFloat(document.getElementById('lod_max').value),
-                ood_min: parseFloat(document.getElementById('ood_min').value),
-                ood_max: parseFloat(document.getElementById('ood_max').value),
-                cod_min: parseFloat(document.getElementById('cod_min').value),
-                cod_max: parseFloat(document.getElementById('cod_max').value),
-                overnight_mode: document.getElementById('overnightMode').checked
-            };
+            try {
+                currentScanParams = {
+                    tickers: document.getElementById('tickers').value.trim().split('\n').filter(t => t.trim()),
+                    start_date: document.getElementById('start_date').value,
+                    end_date: document.getElementById('end_date').value,
+                    multiplier: parseFloat(document.getElementById('multiplier').value),
+                    close_power: parseFloat(document.getElementById('close_power').value),
+                    lod_min: parseFloat(document.getElementById('lod_min').value),
+                    lod_max: parseFloat(document.getElementById('lod_max').value),
+                    ood_min: parseFloat(document.getElementById('ood_min').value),
+                    ood_max: parseFloat(document.getElementById('ood_max').value),
+                    cod_min: parseFloat(document.getElementById('cod_min').value),
+                    cod_max: parseFloat(document.getElementById('cod_max').value),
+                    overnight_mode: document.getElementById('overnightMode').checked
+                };
+                
+                console.log('Scan parameters:', currentScanParams); // Debug log
+            } catch (error) {
+                console.error('Error parsing form data:', error);
+                showAlert('Error reading form data. Please check your inputs.', 'danger');
+                return;
+            }
 
             // Show loading indicator and results section
             if (loadingIndicator) {
@@ -139,23 +149,44 @@ function loadMoreResults() {
         },
         body: JSON.stringify(requestData)
     })
-    .then(response => response.json())
+    .then(response => {
+        if (!response.ok) {
+            throw new Error(`HTTP error! status: ${response.status}`);
+        }
+        return response.json();
+    })
     .then(data => {
+        console.log('API Response:', data); // Debug logging
+        
         if (data.status === 'error') {
             throw new Error(data.message);
         }
 
+        // Ensure we have results array
+        if (!data.results || !Array.isArray(data.results)) {
+            throw new Error('Invalid response format: missing results array');
+        }
+
         // Transform results to match frontend expectations
-        const transformedResults = data.results.map(result => ({
-            'Ticker': result.ticker,
-            'Date': result.date,
-            'Open (OOD)': result.open,
-            'Low (LOD)': result.low,
-            'Close (COD)': result.close,
-            'High (HOD)': result.high,
-            'COD / LOD': result.close_low_ratio.toFixed(4),
-            'HOD / (HOD - COD)': result.close_power.toFixed(4)
-        }));
+        const transformedResults = data.results.map(result => {
+            try {
+                return {
+                    'Ticker': result.ticker || 'N/A',
+                    'Date': result.date || 'N/A',
+                    'Open (OOD)': parseFloat(result.open) || 0,
+                    'Low (LOD)': parseFloat(result.low) || 0,
+                    'Close (COD)': parseFloat(result.close) || 0,
+                    'High (HOD)': parseFloat(result.high) || 0,
+                    'COD / LOD': parseFloat(result.close_low_ratio || 0).toFixed(4),
+                    'HOD / (HOD - COD)': parseFloat(result.close_power || 0).toFixed(4)
+                };
+            } catch (e) {
+                console.error('Error transforming result:', result, e);
+                return null;
+            }
+        }).filter(result => result !== null); // Remove any null results
+
+        console.log(`Transformed ${transformedResults.length} results`); // Debug logging
 
         // Add new results to the table
         addResultsToTable(transformedResults);
@@ -167,13 +198,13 @@ function loadMoreResults() {
 
         // Update UI counters
         updateResultsCount();
-        updatePaginationStatus(data.count, data.count, transformedResults.length);
+        updatePaginationStatus(data.count || transformedResults.length, data.count || transformedResults.length, transformedResults.length);
 
         // Check if scan is complete and show appropriate message
         if (transformedResults.length === 0) {
             showAlert('Scan completed, but no options matched your criteria. Try adjusting your filter parameters.', 'warning');
         } else {
-            showAlert(`Scan completed! Found ${data.count} matching options.`, 'success');
+            showAlert(`Scan completed! Found ${transformedResults.length} matching options.`, 'success');
         }
 
         // Hide loading indicators
@@ -199,7 +230,14 @@ function loadMoreResults() {
     })
     .catch(error => {
         console.error('Error loading more results:', error);
-        showAlert(`Error loading results: ${error.message}`, 'danger');
+        
+        // Show user-friendly error message
+        let errorMessage = 'An error occurred while scanning options.';
+        if (error.message) {
+            errorMessage = `Error: ${error.message}`;
+        }
+        
+        showAlert(errorMessage, 'danger');
 
         // Hide loading indicators
         const loadingIndicator = document.getElementById('loadingIndicator');
@@ -223,22 +261,44 @@ function loadMoreResults() {
 // Add results to table
 function addResultsToTable(results) {
     const tbody = document.getElementById('resultsTableBody');
-    if (!tbody) return;
+    if (!tbody) {
+        console.error('Results table body not found');
+        return;
+    }
 
-    results.forEach(result => {
-        const row = document.createElement('tr');
-        row.innerHTML = `
-            <td><code>${result.Ticker}</code></td>
-            <td>${result.Date}</td>
-            <td>$${result['Open (OOD)'].toFixed(2)}</td>
-            <td>$${result['Low (LOD)'].toFixed(2)}</td>
-            <td>$${result['Close (COD)'].toFixed(2)}</td>
-            <td>$${result['High (HOD)'].toFixed(2)}</td>
-            <td><span class="badge bg-info">${result['COD / LOD']}</span></td>
-            <td><span class="badge bg-warning">${result['HOD / (HOD - COD)']}</span></td>
-        `;
-        tbody.appendChild(row);
+    console.log(`Adding ${results.length} rows to table`);
+
+    results.forEach((result, index) => {
+        try {
+            const row = document.createElement('tr');
+            
+            // Ensure all values are properly formatted
+            const ticker = result.Ticker || 'N/A';
+            const date = result.Date || 'N/A';
+            const open = parseFloat(result['Open (OOD)']) || 0;
+            const low = parseFloat(result['Low (LOD)']) || 0;
+            const close = parseFloat(result['Close (COD)']) || 0;
+            const high = parseFloat(result['High (HOD)']) || 0;
+            const codLod = result['COD / LOD'] || '0.0000';
+            const closePower = result['HOD / (HOD - COD)'] || '0.0000';
+            
+            row.innerHTML = `
+                <td><code>${ticker}</code></td>
+                <td>${date}</td>
+                <td>$${open.toFixed(2)}</td>
+                <td>$${low.toFixed(2)}</td>
+                <td>$${close.toFixed(2)}</td>
+                <td>$${high.toFixed(2)}</td>
+                <td><span class="badge bg-info">${codLod}</span></td>
+                <td><span class="badge bg-warning">${closePower}</span></td>
+            `;
+            tbody.appendChild(row);
+        } catch (e) {
+            console.error(`Error creating table row ${index}:`, e, result);
+        }
     });
+    
+    console.log(`Table now has ${tbody.children.length} rows`);
 }
 
 // Setup infinite scroll
@@ -522,6 +582,17 @@ document.addEventListener('DOMContentLoaded', function() {
             }
         }, 5000);
     });
+});
+
+// Global error handler for unhandled promise rejections
+window.addEventListener('unhandledrejection', function(event) {
+    console.error('Unhandled promise rejection:', event.reason);
+    
+    // Show user-friendly error message
+    showAlert('An unexpected error occurred. Please check the console for details.', 'danger');
+    
+    // Prevent the default browser behavior
+    event.preventDefault();
 });
 
 // Form validation
