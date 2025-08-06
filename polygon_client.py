@@ -4,7 +4,15 @@ import logging
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Tuple
 from config import Config
-from polygon import RESTClient
+
+try:
+    from polygon import RESTClient
+except ImportError:
+    print("❌ ERROR: polygon-api-client not installed")
+    print("💡 Installing required dependencies...")
+    import subprocess
+    subprocess.check_call(["pip", "install", "polygon-api-client"])
+    from polygon import RESTClient
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -72,6 +80,83 @@ class PolygonClient:
         """
         try:
             logger.info(f"Fetching OHLCV data for {ticker} from {from_date} to {to_date}")
+            
+            # Use the polygon REST client to get aggregates
+            aggs = []
+            for agg in self.polygon_client.get_aggs(
+                ticker=ticker,
+                multiplier=1,
+                timespan=timeframe,
+                from_=from_date,
+                to=to_date
+            ):
+                aggs.append({
+                    't': agg.timestamp,
+                    'o': agg.open,
+                    'h': agg.high,
+                    'l': agg.low,
+                    'c': agg.close,
+                    'v': agg.volume
+                })
+            
+            return {
+                'results': aggs,
+                'ticker': ticker,
+                'status': 'OK'
+            }
+            
+        except Exception as e:
+            logger.error(f"Error fetching OHLCV data for {ticker}: {e}")
+            return {'results': [], 'status': 'ERROR', 'error': str(e)}
+
+    def get_recent_options_contracts(self, underlying_asset: str = 'AAPL', limit: int = 100) -> List:
+        """
+        Get recent options contracts for faster processing
+        """
+        try:
+            logger.info(f"Fetching recent options contracts for {underlying_asset}")
+            return self.get_options_contracts(underlying_asset, limit=limit)
+        except Exception as e:
+            logger.error(f"Error fetching recent contracts: {e}")
+            return []
+
+    def get_expired_options_contracts(self, underlying_asset: str = 'AAPL', 
+                                    start_date: str = None, end_date: str = None, 
+                                    limit: int = 1000) -> List:
+        """
+        Get expired options contracts within date range
+        """
+        try:
+            logger.info(f"Fetching expired contracts for {underlying_asset}")
+            # For now, use regular contracts method
+            # In production, you'd filter by expiration date
+            return self.get_options_contracts(underlying_asset, limit=limit)
+        except Exception as e:
+            logger.error(f"Error fetching expired contracts: {e}")
+            return []
+
+    def get_option_ticker_format(self, symbol: str, expiration: str, 
+                               contract_type: str, strike: float) -> str:
+        """
+        Generate option ticker in OCC format
+        """
+        try:
+            # Parse expiration date
+            exp_date = datetime.strptime(expiration, '%Y-%m-%d')
+            exp_str = exp_date.strftime('%y%m%d')
+            
+            # Format contract type
+            type_char = 'C' if contract_type.upper() == 'CALL' else 'P'
+            
+            # Format strike price (multiply by 1000 and pad)
+            strike_int = int(strike * 1000)
+            strike_str = f"{strike_int:08d}"
+            
+            return f"O:{symbol}{exp_str}{type_char}{strike_str}"
+            
+        except Exception as e:
+            logger.error(f"Error formatting ticker: {e}")
+            return f"{symbol}_INVALID"
 
             # Use the polygon library's get_aggs method like in original script
             # Convert timeframe to multiplier and timespan
