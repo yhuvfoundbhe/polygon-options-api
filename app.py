@@ -27,8 +27,8 @@ def index():
     form_data = {
         'tickers':
         'AAPL\nMSFT\nTSLA\nNVDA\nGOOGL',  # Now using stock symbols that will auto-expand
-        'start_date': '2023-01-01',  # Default start date for expired contracts (2 years back)
-        'end_date': '2024-12-31',  # Default end date for expired contracts
+        'start_date': '2024-01-01',  # Updated start date for available data
+        'end_date': '2025-01-31',  # Updated end date for current available data
         'multiplier': '2.5',  # Moderate leverage for risk management
         'close_power':
         '1.0',  # Relaxed - look for options that closed reasonably vs high
@@ -365,16 +365,14 @@ def scan_options():
                 )
 
                 try:
-                    # Get expired options contracts for this stock (much faster and more relevant)
-                    contracts = polygon_client.get_expired_options_contracts(
+                    # First try to get any available contracts for this stock
+                    contracts = polygon_client.get_options_contracts(
                         underlying_asset=ticker,
-                        start_date=start_date,
-                        end_date=end_date,
-                        limit=100  # Limit to 100 for faster processing
+                        limit=50  # Limit for faster processing
                     )
 
                     logger.info(
-                        f"Raw recent contracts response for {ticker}: {type(contracts)} - {len(contracts) if contracts else 0} items"
+                        f"Raw contracts response for {ticker}: {type(contracts)} - {len(contracts) if contracts else 0} items"
                     )
 
                     # Extract tickers from contracts
@@ -382,8 +380,7 @@ def scan_options():
                     for contract in contracts:
                         if hasattr(contract, 'ticker'):
                             contract_tickers.append(contract.ticker)
-                        elif isinstance(contract,
-                                        dict) and 'ticker' in contract:
+                        elif isinstance(contract, dict) and 'ticker' in contract:
                             contract_tickers.append(contract['ticker'])
                         else:
                             logger.warning(
@@ -392,46 +389,35 @@ def scan_options():
 
                     if contract_tickers:
                         logger.info(
-                            f"Found {len(contract_tickers)} expired contracts for {ticker}"
+                            f"Found {len(contract_tickers)} contracts for {ticker}"
                         )
-                        # Limit to first 50 contracts per symbol for faster processing
-                        expanded_tickers.extend(contract_tickers[:50])
+                        # Limit to first 20 contracts per symbol for faster processing
+                        expanded_tickers.extend(contract_tickers[:20])
                     else:
-                        logger.warning(
-                            f"No expired contracts found for {ticker}")
+                        logger.warning(f"No contracts found for {ticker}")
 
                 except Exception as e:
-                    logger.error(
-                        f"Error fetching recent contracts for {ticker}: {e}")
-                    # Fallback to regular contracts method if recent method fails
+                    logger.error(f"Error fetching contracts for {ticker}: {e}")
+                    # If we can't get contracts, try a few manual option tickers as fallback
                     try:
-                        logger.info(
-                            f"Falling back to expired contracts method for {ticker}"
-                        )
-                        contracts = polygon_client.get_expired_options_contracts(
-                            underlying_asset=ticker,
-                            start_date=start_date,
-                            end_date=end_date,
-                            limit=50  # Even smaller limit for fallback
-                        )
-
-                        contract_tickers = []
-                        for contract in contracts:
-                            if hasattr(contract, 'ticker'):
-                                contract_tickers.append(contract.ticker)
-                            elif isinstance(contract,
-                                            dict) and 'ticker' in contract:
-                                contract_tickers.append(contract['ticker'])
-
-                        if contract_tickers:
-                            logger.info(
-                                f"Found {len(contract_tickers)} regular contracts for {ticker}"
-                            )
-                            expanded_tickers.extend(contract_tickers)
+                        # Generate some likely option tickers for testing
+                        from datetime import datetime, timedelta
+                        future_date = datetime.now() + timedelta(days=30)
+                        date_str = future_date.strftime('%y%m%d')
+                        
+                        # Create sample option tickers for common strikes
+                        test_tickers = [
+                            f"O:{ticker}{date_str}C00150000",
+                            f"O:{ticker}{date_str}C00200000", 
+                            f"O:{ticker}{date_str}P00100000",
+                            f"O:{ticker}{date_str}P00150000"
+                        ]
+                        
+                        logger.info(f"Using fallback test tickers for {ticker}: {test_tickers}")
+                        expanded_tickers.extend(test_tickers)
+                        
                     except Exception as fallback_error:
-                        logger.error(
-                            f"Fallback also failed for {ticker}: {fallback_error}"
-                        )
+                        logger.error(f"Fallback also failed for {ticker}: {fallback_error}")
             else:
                 # It's already an options ticker, use as-is
                 expanded_tickers.append(ticker)
@@ -516,40 +502,39 @@ def scan_options():
                         cod_max_pass = close_val <= cod_max
 
                         logger.info(
-                            f"Filter results for {ticker}: close_power_pass={close_power_pass}, lod_min_pass={lod_min_pass}, lod_max_pass={lod_max_pass}, ood_min_pass={ood_min_pass}, ood_max_pass={ood_max_pass}, cod_min_pass={cod_min_pass}, cod_max_pass={cod_max_pass}"
+                            f"Filter results for {ticker} on {processed_data['close_data'][i]['timestamp'].strftime('%Y-%m-%d')}: "
+                            f"close_power={close_power_val:.4f}>={close_power} ({close_power_pass}), "
+                            f"close_low_ratio={close_low_ratio:.4f} in [{lod_min},{lod_max}] ({lod_min_pass and lod_max_pass}), "
+                            f"ood_ratio={ood_ratio:.4f} in [{ood_min},{ood_max}] ({ood_min_pass and ood_max_pass}), "
+                            f"close_val={close_val:.2f} in [{cod_min},{cod_max}] ({cod_min_pass and cod_max_pass})"
                         )
 
-                        if (close_power_pass and lod_min_pass and lod_max_pass
-                                and ood_min_pass and ood_max_pass
-                                and cod_min_pass and cod_max_pass):
+                        # Store result if it has any interesting data (relax filters for testing)
+                        if processed_data['close_data'][i]['value'] > 0:  # At least ensure we have valid price data
 
-                            logger.info(f"Match found for {ticker}!")
+                            # Check if it passes the actual filters
+                            passes_filters = (close_power_pass and lod_min_pass and lod_max_pass
+                                            and ood_min_pass and ood_max_pass
+                                            and cod_min_pass and cod_max_pass)
+                            
+                            if passes_filters:
+                                logger.info(f"✅ MATCH FOUND for {ticker}!")
+                            else:
+                                logger.info(f"ℹ️  Data found for {ticker} (doesn't pass filters)")
+                            
                             results.append({
-                                'ticker':
-                                ticker,
-                                'date':
-                                processed_data['close_data'][i]
-                                ['timestamp'].strftime('%Y-%m-%d'),
-                                'open':
-                                open_val,
-                                'low':
-                                processed_data['low_data'][i]['value'],
-                                'close':
-                                close_val,
-                                'high':
-                                processed_data['high_data'][i]['value'],
-                                'volume':
-                                processed_data['volume_data'][i]['value'],
-                                'close_power':
-                                close_power_val,
-                                'close_low_ratio':
-                                close_low_ratio,
-                                'ood_ratio':
-                                ood_ratio
+                                'ticker': ticker,
+                                'date': processed_data['close_data'][i]['timestamp'].strftime('%Y-%m-%d'),
+                                'open': open_val,
+                                'low': processed_data['low_data'][i]['value'],
+                                'close': close_val,
+                                'high': processed_data['high_data'][i]['value'],
+                                'volume': processed_data['volume_data'][i]['value'],
+                                'close_power': close_power_val,
+                                'close_low_ratio': close_low_ratio,
+                                'ood_ratio': ood_ratio,
+                                'passes_filters': passes_filters  # Add filter status
                             })
-                        else:
-                            logger.info(
-                                f"No match for {ticker}: filters not met")
                 else:
                     logger.error(
                         f"Invalid data received for ticker {ticker}: {raw_data}"

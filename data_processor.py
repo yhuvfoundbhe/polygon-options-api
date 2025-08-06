@@ -137,22 +137,33 @@ class DataProcessor:
         return start_date.strftime('%Y-%m-%d'), end_date.strftime('%Y-%m-%d')
 
     def validate_data(self, data: Dict) -> bool:
+        """Validate that the data contains the required structure"""
         if not data:
+            logger.warning("No data provided to validate")
             return False
 
-        if isinstance(data, dict):
-            # Check for error status first
-            if data.get('status') == 'ERROR':
+        if not isinstance(data, dict):
+            logger.warning(f"Data is not a dict: {type(data)}")
+            return False
+
+        if 'results' not in data:
+            logger.warning(f"No 'results' key in data. Keys: {data.keys()}")
+            return False
+
+        if not data['results']:
+            logger.warning("Results array is empty")
+            return False
+
+        # Check if results contain expected fields
+        for i, result in enumerate(data['results'][:3]):  # Check first 3 items
+            required_fields = ['o', 'h', 'l', 'c', 'v', 't']
+            missing_fields = [field for field in required_fields if field not in result]
+            if missing_fields:
+                logger.warning(f"Result {i} missing fields: {missing_fields}. Available: {result.keys()}")
                 return False
 
-            # Accept valid responses even if results are empty
-            if 'results' in data:
-                if data.get('status') in ['OK', 'DELAYED']:
-                    return True
-                # Also accept if results key exists (even if empty)
-                return True
-
-        return False 
+        logger.info(f"Data validation passed. {len(data['results'])} results available")
+        return True
 import logging
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Tuple
@@ -168,17 +179,17 @@ class DataProcessor:
         """Get date range for data fetching"""
         end_date = datetime.now()
         start_date = end_date - timedelta(days=years_back * 365)
-        
+
         return start_date.strftime('%Y-%m-%d'), end_date.strftime('%Y-%m-%d')
 
     def validate_data(self, data) -> bool:
         """Validate API response data"""
         if not data:
             return False
-        
+
         if isinstance(data, dict):
             return 'results' in data and isinstance(data['results'], list)
-        
+
         return False
 
     def process_ohlcv_data(self, results: List[Dict]) -> Dict:
@@ -204,7 +215,7 @@ class DataProcessor:
 
         for result in results:
             timestamp = datetime.fromtimestamp(result.get('t', 0) / 1000)
-            
+
             open_val = result.get('o', 0)
             high_val = result.get('h', 0)
             low_val = result.get('l', 0)
@@ -251,7 +262,7 @@ class DataProcessor:
                 close_power = float('inf')  # Perfect close at high
             else:
                 close_power = close / (high - close) if (high - close) > 0 else 0
-            
+
             return close_power, 0.1, 10.0  # min, max ranges
         except (ZeroDivisionError, ValueError):
             return 0.0, 0.1, 10.0

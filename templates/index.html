@@ -108,7 +108,7 @@
                                                 Start Date
                                             </label>
                                             <input type="date" class="form-control" id="start_date" name="start_date" 
-                                                   value="{{ form_data.get('start_date', '') }}" required>
+                                                   value="{{ form_data.get('start_date', '2024-01-01') }}" required>
                                         </div>
                                         <div class="col-6">
                                             <label for="end_date" class="form-label">
@@ -116,33 +116,30 @@
                                                 End Date
                                             </label>
                                             <input type="date" class="form-control" id="end_date" name="end_date" 
-                                                   value="{{ form_data.get('end_date', '') }}" required>
-                                        </div>
-                                    </div>
-                                </div>
+                                                   value="{{ form_data.get('end_date', '2025-01-31') }}" required></div>
+                        </div>
+
+                        <div class="row">
+                            <!-- Multiplier Criteria -->
+                            <div class="col-lg-3 mb-3">
+                                <label for="multiplier" class="form-label">
+                                    <i class="fas fa-calculator me-1"></i>
+                                    COD/LOD Multiplier
+                                </label>
+                                <input type="number" class="form-control" id="multiplier" name="multiplier" 
+                                       step="0.1" min="0" value="{{ form_data.get('multiplier', '1.0') }}" required>
+                                <div class="form-text">Minimum ratio of Close to Low</div>
                             </div>
 
-                            <div class="row">
-                                <!-- Multiplier Criteria -->
-                                <div class="col-lg-3 mb-3">
-                                    <label for="multiplier" class="form-label">
-                                        <i class="fas fa-calculator me-1"></i>
-                                        COD/LOD Multiplier
-                                    </label>
-                                    <input type="number" class="form-control" id="multiplier" name="multiplier" 
-                                           step="0.1" min="0" value="{{ form_data.get('multiplier', '4.0') }}" required>
-                                    <div class="form-text">Minimum ratio of Close to Low</div>
-                                </div>
-
-                                <div class="col-lg-3 mb-3">
-                                    <label for="close_power" class="form-label">
-                                        <i class="fas fa-bolt me-1"></i>
-                                        Close Power
-                                    </label>
-                                    <input type="number" class="form-control" id="close_power" name="close_power" 
-                                           step="0.1" min="0" value="{{ form_data.get('close_power', '2.0') }}" required>
-                                    <div class="form-text">COD/(HOD-COD) ratio</div>
-                                </div>
+                            <div class="col-lg-3 mb-3">
+                                <label for="close_power" class="form-label">
+                                    <i class="fas fa-bolt me-1"></i>
+                                    Close Power
+                                </label>
+                                <input type="number" class="form-control" id="close_power" name="close_power" 
+                                       step="0.1" min="0" value="{{ form_data.get('close_power', '0.5') }}" required>
+                                <div class="form-text">COD/(HOD-COD) ratio</div>
+                            </div>
 
                                 <!-- LOD Range -->
                                 <div class="col-lg-3 mb-3">
