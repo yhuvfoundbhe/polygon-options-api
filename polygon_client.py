@@ -256,34 +256,72 @@ class PolygonClient:
     def get_expired_options_contracts(self, underlying_asset: str = 'AAPL', 
                                     start_date: str = None, 
                                     end_date: str = None,
-                                    limit: int = 1000) -> List:
+                                    limit: int = 5000) -> List:
         """
-        Get options contracts within date range - focus on all available contracts for testing
+        Get expired options contracts within date range with proper filtering
         """
         try:
-            logger.info(f"Fetching options contracts for {underlying_asset} from {start_date} to {end_date}")
+            from datetime import datetime, timedelta
+            
+            logger.info(f"Fetching expired contracts for {underlying_asset} from {start_date} to {end_date}")
+            
+            # Parse date range
+            start_dt = datetime.strptime(start_date, '%Y-%m-%d') if start_date else datetime.now() - timedelta(days=730)
+            end_dt = datetime.strptime(end_date, '%Y-%m-%d') if end_date else datetime.now()
+            
+            # Get ALL options contracts for the symbol (remove artificial limits)
+            all_contracts = []
+            try:
+                # Use pagination to get more contracts
+                for contract in self.polygon_client.list_options_contracts(
+                    underlying_ticker=underlying_asset, 
+                    limit=limit  # Increased to 5000
+                ):
+                    all_contracts.append(contract)
+                    
+            except Exception as e:
+                logger.warning(f"Error fetching contracts: {e}")
+                return []
 
-            # Get all options contracts for the symbol
-            contracts = []
-            contract_count = 0
-            for contract in self.polygon_client.list_options_contracts(
-                underlying_ticker=underlying_asset, 
-                limit=limit
-            ):
-                contracts.append(contract)
-                contract_count += 1
-                if contract_count >= limit:
-                    break
+            logger.info(f"Found {len(all_contracts)} total contracts for {underlying_asset}")
 
-            logger.info(f"Found {len(contracts)} total contracts for {underlying_asset}")
+            # Filter for expired contracts within date range
+            expired_contracts = []
+            
+            for contract in all_contracts:
+                try:
+                    # Get expiration date from contract
+                    exp_date = None
+                    if hasattr(contract, 'expiration_date'):
+                        exp_date = datetime.strptime(contract.expiration_date, '%Y-%m-%d')
+                    elif hasattr(contract, 'ticker'):
+                        # Extract expiration from ticker format O:SYMBOL250808C00XXX000
+                        ticker = contract.ticker
+                        if ticker.startswith('O:') and len(ticker) > 10:
+                            # Extract YYMMDD from ticker
+                            date_part = ticker.split('C')[0].split('P')[0][-6:]  # Last 6 chars before C/P
+                            try:
+                                exp_date = datetime.strptime(date_part, '%y%m%d')
+                            except:
+                                continue
+                    
+                    # Check if contract expired within our date range
+                    if exp_date and start_dt <= exp_date <= end_dt:
+                        # Additional check: make sure it's actually expired (before today)
+                        if exp_date < datetime.now():
+                            expired_contracts.append(contract)
+                            
+                except Exception as e:
+                    logger.debug(f"Error processing contract: {e}")
+                    continue
 
-            # Return all contracts for now - we'll filter by data availability instead
-            # This ensures we actually get contracts to process
-            logger.info(f"Returning {len(contracts)} contracts for {underlying_asset}")
-            return contracts[:50]  # Limit to 50 for faster processing
+            logger.info(f"Found {len(expired_contracts)} expired contracts for {underlying_asset} in date range")
+            
+            # Return all expired contracts (no artificial limit)
+            return expired_contracts
 
         except Exception as e:
-            logger.error(f"Error fetching options contracts for {underlying_asset}: {e}")
+            logger.error(f"Error fetching expired contracts for {underlying_asset}: {e}")
             return [] 
 
     def get_recent_options_contracts(self, underlying_asset: str = 'AAPL', 

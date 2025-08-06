@@ -353,7 +353,7 @@ def scan_options():
         start_date = data.get('start_date')
         end_date = data.get('end_date')
 
-        # Auto-expand stock symbols to options contracts
+        # Auto-expand stock symbols to EXPIRED options contracts only
         expanded_tickers = []
         for ticker in tickers_input:
             ticker = ticker.strip().upper()
@@ -361,23 +361,25 @@ def scan_options():
             # Check if it's a stock symbol (no special characters, typically 1-5 letters)
             if ticker.isalpha() and len(ticker) <= 5:
                 logger.info(
-                    f"Expanding stock symbol {ticker} to find options contracts"
+                    f"Expanding stock symbol {ticker} to find EXPIRED options contracts"
                 )
 
                 try:
-                    # First try to get any available contracts for this stock
-                    contracts = polygon_client.get_options_contracts(
+                    # Get EXPIRED contracts within the date range
+                    expired_contracts = polygon_client.get_expired_options_contracts(
                         underlying_asset=ticker,
-                        limit=50  # Limit for faster processing
+                        start_date=start_date,
+                        end_date=end_date,
+                        limit=5000  # Increased limit significantly
                     )
 
                     logger.info(
-                        f"Raw contracts response for {ticker}: {type(contracts)} - {len(contracts) if contracts else 0} items"
+                        f"Found {len(expired_contracts)} EXPIRED contracts for {ticker}"
                     )
 
-                    # Extract tickers from contracts
+                    # Extract tickers from expired contracts
                     contract_tickers = []
-                    for contract in contracts:
+                    for contract in expired_contracts:
                         if hasattr(contract, 'ticker'):
                             contract_tickers.append(contract.ticker)
                         elif isinstance(contract, dict) and 'ticker' in contract:
@@ -389,42 +391,23 @@ def scan_options():
 
                     if contract_tickers:
                         logger.info(
-                            f"Found {len(contract_tickers)} contracts for {ticker}"
+                            f"Adding {len(contract_tickers)} expired contract tickers for {ticker}"
                         )
-                        # Limit to first 20 contracts per symbol for faster processing
-                        expanded_tickers.extend(contract_tickers[:20])
+                        # Remove artificial limits - process ALL expired contracts
+                        expanded_tickers.extend(contract_tickers)
                     else:
-                        logger.warning(f"No contracts found for {ticker}")
+                        logger.warning(f"No expired contracts found for {ticker}")
 
                 except Exception as e:
-                    logger.error(f"Error fetching contracts for {ticker}: {e}")
-                    # If we can't get contracts, try a few manual option tickers as fallback
-                    try:
-                        # Generate some likely option tickers for testing
-                        from datetime import datetime, timedelta
-                        future_date = datetime.now() + timedelta(days=30)
-                        date_str = future_date.strftime('%y%m%d')
-                        
-                        # Create sample option tickers for common strikes
-                        test_tickers = [
-                            f"O:{ticker}{date_str}C00150000",
-                            f"O:{ticker}{date_str}C00200000", 
-                            f"O:{ticker}{date_str}P00100000",
-                            f"O:{ticker}{date_str}P00150000"
-                        ]
-                        
-                        logger.info(f"Using fallback test tickers for {ticker}: {test_tickers}")
-                        expanded_tickers.extend(test_tickers)
-                        
-                    except Exception as fallback_error:
-                        logger.error(f"Fallback also failed for {ticker}: {fallback_error}")
+                    logger.error(f"Error fetching expired contracts for {ticker}: {e}")
+                    
             else:
                 # It's already an options ticker, use as-is
                 expanded_tickers.append(ticker)
 
-        # Limit total tickers for faster processing (first 200 contracts max)
-        tickers = expanded_tickers[:200]
-        logger.info(f"Total tickers to process: {len(tickers)} (limited for performance)")
+        # Remove artificial limits - process ALL found tickers for maximum data
+        tickers = expanded_tickers
+        logger.info(f"Total expired contract tickers to process: {len(tickers)}")
         multiplier = data.get('multiplier', 1.0)
         close_power = data.get('close_power', 1.0)
         lod_min = data.get('lod_min', 1.0)
@@ -435,46 +418,46 @@ def scan_options():
         cod_max = data.get('cod_max', 1.2)
 
         results = []
+        total_tickers = len(tickers)
+        processed_count = 0
+
+        logger.info(f"🚀 Starting processing of {total_tickers} expired contract tickers...")
 
         for i, ticker in enumerate(tickers):
             try:
-                # Add smaller delay between tickers to prevent rate limiting
-                if i > 0:
-                    time.sleep(0.2)  # Reduced to 200ms delay between requests
+                # Progress tracking
+                progress = (i + 1) / total_tickers * 100
+                logger.info(f"[{progress:.1f}%] Processing ticker {i+1}/{total_tickers}: {ticker}")
 
-                logger.info(f"Fetching data for ticker: {ticker}")
+                # Smaller delay to prevent rate limiting but process faster
+                if i > 0:
+                    time.sleep(0.1)  # Reduced to 100ms for faster processing
                 raw_data = polygon_client.get_options_ohlcv(
                     ticker=ticker,
                     from_date=start_date,
                     to_date=end_date,
                     timeframe='day')
 
+                processed_count += 1
+
                 # Early exit if no data to avoid processing
                 if not raw_data.get('results'):
-                    logger.warning(f"No data found for ticker {ticker}, skipping...")
+                    logger.debug(f"No OHLCV data found for {ticker}, skipping...")
                     continue
 
-                logger.info(f"Raw OHLCV data for {ticker}: {raw_data}")
-                logger.info(
-                    f"Data type: {type(raw_data)}, Has results: {'results' in raw_data if isinstance(raw_data, dict) else False}"
-                )
-                logger.info(
-                    f"Results count: {len(raw_data.get('results', [])) if isinstance(raw_data, dict) else 0}"
-                )
+                logger.debug(f"Found {len(raw_data.get('results', []))} data points for {ticker}")
 
                 if data_processor.validate_data(raw_data):
                     # Handle empty results
                     if not raw_data.get('results'):
-                        logger.warning(
-                            f"No data found for ticker {ticker} in date range {start_date} to {end_date}"
-                        )
+                        logger.debug(f"No historical data for {ticker}")
                         continue
 
-                    processed_data = data_processor.process_ohlcv_data(
-                        raw_data['results'])
-                    logger.info(
-                        f"Processed {len(processed_data.get('calculations', []))} data points for {ticker}"
-                    )
+                    processed_data = data_processor.process_ohlcv_data(raw_data['results'])
+                    data_points = len(processed_data.get('calculations', []))
+                    
+                    if data_points > 0:
+                        logger.info(f"✅ {ticker}: {data_points} trading days found")
 
                     for i, calc in enumerate(
                             processed_data.get('calculations', [])):
@@ -509,32 +492,33 @@ def scan_options():
                             f"close_val={close_val:.2f} in [{cod_min},{cod_max}] ({cod_min_pass and cod_max_pass})"
                         )
 
-                        # Store result if it has any interesting data (relax filters for testing)
-                        if processed_data['close_data'][i]['value'] > 0:  # At least ensure we have valid price data
+                        # Apply filters and store results
+                        if processed_data['close_data'][i]['value'] > 0:  # Valid price data
 
                             # Check if it passes the actual filters
                             passes_filters = (close_power_pass and lod_min_pass and lod_max_pass
                                             and ood_min_pass and ood_max_pass
                                             and cod_min_pass and cod_max_pass)
                             
+                            # Only add results that pass ALL filters
                             if passes_filters:
-                                logger.info(f"✅ MATCH FOUND for {ticker}!")
+                                logger.info(f"🎯 MATCH FOUND: {ticker} on {processed_data['close_data'][i]['timestamp'].strftime('%Y-%m-%d')}!")
+                                
+                                results.append({
+                                    'ticker': ticker,
+                                    'date': processed_data['close_data'][i]['timestamp'].strftime('%Y-%m-%d'),
+                                    'open': open_val,
+                                    'low': processed_data['low_data'][i]['value'],
+                                    'close': close_val,
+                                    'high': processed_data['high_data'][i]['value'],
+                                    'volume': processed_data['volume_data'][i]['value'],
+                                    'close_power': close_power_val,
+                                    'close_low_ratio': close_low_ratio,
+                                    'ood_ratio': ood_ratio,
+                                    'passes_filters': True
+                                })
                             else:
-                                logger.info(f"ℹ️  Data found for {ticker} (doesn't pass filters)")
-                            
-                            results.append({
-                                'ticker': ticker,
-                                'date': processed_data['close_data'][i]['timestamp'].strftime('%Y-%m-%d'),
-                                'open': open_val,
-                                'low': processed_data['low_data'][i]['value'],
-                                'close': close_val,
-                                'high': processed_data['high_data'][i]['value'],
-                                'volume': processed_data['volume_data'][i]['value'],
-                                'close_power': close_power_val,
-                                'close_low_ratio': close_low_ratio,
-                                'ood_ratio': ood_ratio,
-                                'passes_filters': passes_filters  # Add filter status
-                            })
+                                logger.debug(f"Data found for {ticker} but doesn't meet filter criteria")
                 else:
                     logger.error(
                         f"Invalid data received for ticker {ticker}: {raw_data}"
@@ -544,37 +528,36 @@ def scan_options():
                 logger.error(f"Error processing ticker {ticker}: {e}")
                 continue
 
-        # Add debugging summary
-        total_processed = sum(
-            len(
-                data_processor.process_ohlcv_data(
-                    polygon_client.get_options_ohlcv(
-                        ticker, start_date, end_date, 'day').get(
-                            'results', [])).get('calculations', []))
-            for ticker in tickers if data_processor.validate_data(
-                polygon_client.get_options_ohlcv(ticker, start_date, end_date,
-                                                 'day')))
-
-        logger.info(
-            f"Scan Summary: Processed {len(tickers)} tickers, found {len(results)} matches"
-        )
+        # Final processing summary
+        logger.info("=" * 80)
+        logger.info(f"🏁 SCAN COMPLETE!")
+        logger.info(f"📊 Processed {processed_count}/{total_tickers} expired contracts")
+        logger.info(f"🎯 Found {len(results)} options that pass ALL filters")
+        logger.info(f"📅 Date range: {start_date} to {end_date}")
+        
+        if len(results) > 0:
+            logger.info(f"🔥 SUCCESS: {len(results)} profitable options identified!")
+        else:
+            logger.info("⚠️  No matches found. Consider adjusting filter criteria.")
+        
+        logger.info("=" * 80)
 
         return jsonify({
             'status': 'success',
             'results': results,
             'count': len(results),
             'debug_info': {
-                'tickers_processed': len(tickers),
+                'total_tickers_found': total_tickers,
+                'tickers_with_data': processed_count,
+                'matches_found': len(results),
                 'date_range': f"{start_date} to {end_date}",
                 'filters_applied': {
-                    'close_power': close_power,
-                    'lod_min': lod_min,
-                    'lod_max': lod_max,
-                    'ood_min': ood_min,
-                    'ood_max': ood_max,
-                    'cod_min': cod_min,
-                    'cod_max': cod_max
-                }
+                    'close_power_min': close_power,
+                    'close_low_ratio_range': f"{lod_min} - {lod_max}",
+                    'open_close_ratio_range': f"{ood_min} - {ood_max}",
+                    'close_price_range': f"${cod_min} - ${cod_max}"
+                },
+                'processing_summary': f"Found {processed_count} contracts with historical data out of {total_tickers} expired contracts"
             }
         })
 

@@ -7,6 +7,22 @@ class Config:
     POLYGON_API_KEY = 'pAIn66C0pvSwpj52WJcF40Ov_inJ3CcP'
     SECRET_KEY = 'replit-verify=1f442a59-072f-4039-bf58-21f9a31299c8'
     DEBUG = os.getenv('DEBUG', 'False').lower() == 'true'
+    
+    # API Configuration for better performance
+    MAX_RETRIES = 3
+    RETRY_DELAY = 0.5  # Reduced for faster processing
+    
+    # Filter Configuration
+    CLOSE_POWER_MIN = 0.1
+    CLOSE_POWER_MAX = 10.0
+    CLOSE_LOW_RATIO_MIN = 1.0
+    CLOSE_LOW_RATIO_MAX = 5.0
+    
+    # Data multipliers
+    VOLUME_MIN_MULTIPLIER = 0.1
+    VOLUME_MAX_MULTIPLIER = 10.0
+    PRICE_MIN_MULTIPLIER = 0.1
+    PRICE_MAX_MULTIPLIER = 10.0
 
     DEFAULT_TIMEFRAME = 'day'
     DEFAULT_LIMIT = 500
